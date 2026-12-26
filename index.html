@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <title>PQ Chat — hybrid post-quantum key exchange</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- Icons, drawn once here and reused with <use href="#i-..."> -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-lock" viewBox="0 0 16 16">
+      <path d="M5 7V5a3 3 0 0 1 6 0v2" fill="none" stroke="currentColor" stroke-width="1.6"/>
+      <rect x="3" y="7" width="10" height="7" rx="1.8" fill="currentColor"/>
+    </symbol>
+    <symbol id="i-check" viewBox="0 0 16 16">
+      <path d="M3 8.5l3.2 3.2L13 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-cross" viewBox="0 0 16 16">
+      <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+    </symbol>
+  </svg>
+
+  <div class="mock-banner" id="mock-banner" role="status" hidden>MOCK MODE: no real cryptography</div>
+
+  <header class="topbar">
+    <div class="brand">
+      <h1>PQ Chat</h1>
+      <p><span class="c-classic">X25519</span> + <span class="c-pq">ML-KEM-768</span></p>
+    </div>
+
+    <!-- The three combiners. The value of each radio is the "mode" passed to combine(). -->
+    <fieldset class="combiners" id="combiners">
+      <legend class="sr-only">KEM combiner</legend>
+      <label class="combiner">
+        <input type="radio" name="combiner" value="xor">
+        <span class="combiner-head">XOR <span class="badge bad"><svg><use href="#i-cross"/></svg>Not robust</span></span>
+        <code>K₁ ⊕ K₂</code>
+        <span class="combiner-why">Linear: a broken half can be stripped off.</span>
+      </label>
+      <label class="combiner">
+        <input type="radio" name="combiner" value="hash">
+        <span class="combiner-head">Key hash <span class="badge bad"><svg><use href="#i-cross"/></svg>Not robust</span></span>
+        <code>H(K₁ ‖ K₂)</code>
+        <span class="combiner-why">The key does not depend on the ciphertexts.</span>
+      </label>
+      <label class="combiner">
+        <input type="radio" name="combiner" value="bind" checked>
+        <span class="combiner-head">Ciphertext-binding <span class="badge good"><svg><use href="#i-check"/></svg>Robust</span></span>
+        <code>H(label ‖ K₁ ‖ K₂ ‖ ct₁ ‖ ct₂)</code>
+        <span class="combiner-why">Secure as long as either KEM holds.</span>
+      </label>
+    </fieldset>
+
+    <button id="btn-handshake" class="primary" disabled>Start handshake</button>
+  </header>
+
+  <main>
+    <section class="panel party alice" aria-labelledby="alice-title">
+      <h2 id="alice-title"><span class="avatar" aria-hidden="true">A</span>Alice</h2>
+      <div class="messages" id="alice-msgs" role="log" aria-label="Alice's messages" tabindex="0"></div>
+      <form class="composer" id="alice-form">
+        <input type="text" id="alice-input" aria-label="Message from Alice to Bob" placeholder="Write to Bob…" autocomplete="off" maxlength="1000" disabled>
+        <button type="submit" disabled>Send</button>
+      </form>
+    </section>
+
+    <!-- The network between the two. ui/handshake-anim.js lights up the steps and flies packets on #wire. -->
+    <section class="stage" id="stage" data-state="idle" aria-label="Network between Alice and Bob">
+      <ol class="steps" id="steps" aria-label="Handshake steps">
+        <li data-step="keygen"><span class="step-dot"><svg aria-hidden="true"><use href="#i-check"/></svg></span>KeyGen<span class="sr-only"></span></li>
+        <li data-step="encaps"><span class="step-dot"><svg aria-hidden="true"><use href="#i-check"/></svg></span>Encaps<span class="sr-only"></span></li>
+        <li data-step="decaps"><span class="step-dot"><svg aria-hidden="true"><use href="#i-check"/></svg></span>Decaps<span class="sr-only"></span></li>
+        <li data-step="combine"><span class="step-dot"><svg aria-hidden="true"><use href="#i-check"/></svg></span>Combine<span class="sr-only"></span></li>
+        <li data-step="secure"><span class="step-dot"><svg aria-hidden="true"><use href="#i-check"/></svg></span>Secure channel<span class="sr-only"></span></li>
+      </ol>
+      <div class="wire-row">
+        <span class="node alice" aria-hidden="true">A</span>
+        <div class="wire" id="wire"><span class="wire-lock"><svg><use href="#i-lock"/></svg></span></div>
+        <span class="node bob" aria-hidden="true">B</span>
+      </div>
+      <p class="eve"><span class="node eve" aria-hidden="true">E</span>Eve sees everything on this wire</p>
+      <p class="stage-status" id="stage-status" role="status">
+        <strong id="stage-title">No session key yet</strong>
+        <span id="stage-detail">Pick a combiner and start the handshake.</span>
+      </p>
+    </section>
+
+    <section class="panel party bob" aria-labelledby="bob-title">
+      <h2 id="bob-title"><span class="avatar" aria-hidden="true">B</span>Bob</h2>
+      <div class="messages" id="bob-msgs" role="log" aria-label="Bob's messages" tabindex="0"></div>
+      <form class="composer" id="bob-form">
+        <input type="text" id="bob-input" aria-label="Message from Bob to Alice" placeholder="Write to Alice…" autocomplete="off" maxlength="1000" disabled>
+        <button type="submit" disabled>Send</button>
+      </form>
+    </section>
+  </main>
+
+  <!-- Bottom dock: one tab visible at a time (see "Tabs" in app.js) -->
+  <section class="panel dock" aria-label="Analysis">
+    <div class="dock-bar">
+      <div class="tabs" role="tablist" id="tabs">
+        <button role="tab" id="tab-inspector" aria-controls="pane-inspector" aria-selected="true">Inspector</button>
+        <button role="tab" id="tab-stream" aria-controls="pane-stream" aria-selected="false" tabindex="-1">Follow stream</button>
+        <button role="tab" id="tab-sizes" aria-controls="pane-sizes" aria-selected="false" tabindex="-1">Bytes on the wire</button>
+        <button role="tab" id="tab-attacks" aria-controls="pane-attacks" aria-selected="false" tabindex="-1">Attacks</button>
+      </div>
+      <button id="btn-expand" aria-pressed="false">Expand</button>
+    </div>
+
+    <!-- Hints and errors, visible from every tab -->
+    <p class="message" id="message" role="status" hidden><strong id="message-title"></strong> <span id="message-detail"></span></p>
+
+    <!-- Wireshark's three panes, filled by ui/inspector.js -->
+    <div class="pane inspector" role="tabpanel" id="pane-inspector" aria-labelledby="tab-inspector">
+      <div class="filter-bar">
+        <input type="text" id="filter" aria-label="Display filter" aria-describedby="filter-status" placeholder="Display filter, e.g. pqmsg &amp;&amp; src == alice" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <span id="filter-status" role="status"></span>
+        <button id="btn-export" disabled>Export JSON</button>
+      </div>
+      <div class="panes">
+        <div class="ins-list" id="packet-list">
+          <table role="grid" aria-label="Packet list">
+            <thead><tr><th>No.</th><th>Time</th><th>Source</th><th>Destination</th><th>Protocol</th><th>Length</th><th>Info</th></tr></thead>
+            <tbody id="packet-rows"></tbody>
+          </table>
+          <p class="empty" id="packet-empty">No packets yet. Start a handshake to capture some.</p>
+        </div>
+        <div class="ins-tree" id="tree-pane">
+          <ul class="tree" id="tree" role="tree" aria-label="Packet details"></ul>
+          <p class="empty" id="tree-empty">Packet details</p>
+        </div>
+        <div class="ins-hex" id="hex-pane" tabindex="0" role="region" aria-label="Hex dump">
+          <div id="hex"></div>
+          <p class="empty" id="hex-empty" hidden>Local event: no bytes were sent on the wire.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="pane" role="tabpanel" id="pane-stream" aria-labelledby="tab-stream" tabindex="0" hidden>
+      <table class="stream">
+        <thead><tr><th>No.</th><th>From</th><th class="eve-title">What Eve sees</th><th>What Alice and Bob see</th></tr></thead>
+        <tbody id="stream-rows"></tbody>
+      </table>
+      <p class="empty" id="stream-empty">No messages yet. Run a handshake, then write something in the chat.</p>
+    </div>
+
+    <div class="pane" role="tabpanel" id="pane-sizes" aria-labelledby="tab-sizes" tabindex="0" hidden>
+      <div class="sizes" id="sizes"><p class="empty">Run a handshake to compare the sizes.</p></div>
+    </div>
+
+    <div class="pane" role="tabpanel" id="pane-attacks" aria-labelledby="tab-attacks" tabindex="0" hidden>
+      <!-- States and texts are set by "Attacks" in app.js -->
+      <div class="attacks">
+        <article class="attack" id="attack-xor" data-state="soon">
+          <div class="attack-info">
+            <h3>Attack A: broken X25519 + XOR</h3>
+            <p>Eve has broken the classical half and knows its secret key. Can she get the session key?</p>
+            <div class="attack-run"><button disabled>Coming soon</button><p class="attack-note"></p></div>
+          </div>
+          <div class="attack-result" role="status"></div>
+        </article>
+        <article class="attack" id="attack-hash" data-state="soon">
+          <div class="attack-info">
+            <h3>Attack B: tampered ciphertext + H(K₁ ‖ K₂)</h3>
+            <p>Eve modifies a ciphertext and asks for its key. Does the combiner notice the change?</p>
+            <div class="attack-run"><button disabled>Coming soon</button><p class="attack-note"></p></div>
+          </div>
+          <div class="attack-result" role="status"></div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    Educational project inspired by <em>Advanced Encryption Schemes</em> (ETH Zürich, HS 2026).
+    ML-KEM and X25519 from <a href="https://github.com/paulmillr/noble-post-quantum">noble</a>. Do not use for real communication.
+  </footer>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
