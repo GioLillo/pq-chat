@@ -25,20 +25,18 @@ export const librariesLoaded =
 // ===================================================================
 
 export function pqKeygen() {
-  // TODO: use ml_kem768.keygen() -> { publicKey, secretKey }
-  // return { pk: ..., sk: ... };
-  throw new Error('TODO: pqKeygen');
+  const { publicKey, secretKey } = ml_kem768.keygen();
+  return { pk: publicKey, sk: secretKey }; 
 }
 
 export function pqEncaps(pk) {
-  // TODO: use ml_kem768.encapsulate(pk) -> { cipherText, sharedSecret }
-  // return { K: ..., ct: ... };
-  throw new Error('TODO: pqEncaps');
+  const { cipherText, sharedSecret } = ml_kem768.encapsulate(pk);
+  return { K: sharedSecret, ct: cipherText };
 }
 
 export function pqDecaps(sk, ct) {
-  // TODO: use ml_kem768.decapsulate(ct, sk) -> the key K (32 bytes)
-  throw new Error('TODO: pqDecaps');
+  const K = ml_kem768.decapsulate(ct, sk);
+  return K;
 }
 
 
