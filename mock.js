@@ -74,24 +74,22 @@ export async function demDecrypt(K, { iv, c }) {
 }
 
 // ---------- Fake attacks ----------
-// Same names as attacks.js. They attack nothing: Eve sends one random query, and the
-// outcome simply alternates (recovered, failed, recovered, ...) to preview both results.
+// Same names as attacks.js. They attack nothing: Eve sends one random query, then the
+// outcome is SCRIPTED to be the one expected from the theory. A "successful" attack is
+// simply handed the real key; a failed one guesses at random.
 
-let realKey = null;
-let nextWins = true;
+const realKeys = new Map(); // ct1 (hex) -> the key of that session
 
-async function fakeAttack(eve, oracle) {
+const scripted = winsAgainst => async (eve, oracle) => {
   await oracle(random(SIZE.x25519.ct), random(SIZE.mlkem.ct));
-  const guess = nextWins ? realKey : null;
-  nextWins = !nextWins;
-  return guess;
-}
+  return eve.mode === winsAgainst ? realKeys.get(hex(eve.ct1)) : random(SIZE.key);
+};
 
 export const mockAttacks = {
   makeOracle({ mode, sk1, sk2 }, { ct1, ct2 }) {
-    realKey = combine(mode, classicDecaps(sk1, ct1), pqDecaps(sk2, ct2), ct1, ct2);
+    realKeys.set(hex(ct1), combine(mode, classicDecaps(sk1, ct1), pqDecaps(sk2, ct2), ct1, ct2));
     return () => random(SIZE.key);
   },
-  attackXor: fakeAttack,
-  attackHash: fakeAttack,
+  attackXor: scripted('xor'),
+  attackHash: scripted('hash'),
 };

@@ -1,15 +1,17 @@
-# PQ Chat
+# Post-Quantum Chat (PQ Chat)
 
-**A browser chat secured by a hybrid classical + post-quantum key exchange, with a live Inspector and attack demos.**
+**An interactive demo of hybrid post-quantum key exchange: how two keys are combined into one, and what goes wrong when they are combined badly.**
 
-PQ Chat lets Alice and Bob agree on a session key using **two** key encapsulation mechanisms at once:
+A small chat shows what the key is for, and a Wireshark-style Inspector shows every byte. It is not a messaging app: Alice, Bob and Eve all live in the same page.
+
+Alice and Bob agree on a session key using **two** key encapsulation mechanisms at once:
 
 - **X25519**: classical elliptic-curve Diffie–Hellman. Battle-tested, but broken by a large quantum computer (Shor's algorithm).
 - **ML-KEM-768**: the NIST post-quantum standard (FIPS 203), based on lattices (Module-LWE). Resists quantum attacks, but is much younger.
 
-The two keys are merged into one with a **KEM combiner**, so the session stays secure as long as *at least one* of the two schemes holds. This is the same approach browsers and CDNs deploy today (X25519 + ML-KEM in TLS). Messages are then encrypted with **AES-256-GCM**, following the KEM/DEM paradigm of hybrid encryption.
+The two keys are merged into one with a **KEM combiner**, so that the session can stay secure as long as *at least one* of the two schemes holds. Browsers and CDNs already use this pair of schemes in TLS, combined in their own way. *At least one* is enough only if the combiner is a good one, and that is what this demo is about. Messages are then encrypted with **AES-256-GCM**, following the KEM/DEM paradigm of hybrid encryption.
 
-> Educational project, inspired by the course *Advanced Encryption Schemes* (ETH Zürich, HS 2026). **Not for real-world use.**
+> Educational project. **Not for real-world use.**
 >
 > ML-KEM, X25519 and SHA-3 come from the [noble](https://github.com/paulmillr) libraries, and AES-GCM from the browser; I did not implement them. `noble-curves` and `noble-hashes` have been independently audited, at the versions listed in their READMEs. `noble-post-quantum`, which provides ML-KEM, has only been audited by its own authors.
 
@@ -21,19 +23,19 @@ The two keys are merged into one with a **KEM combiner**, so the session stays s
 
 ## What you can see
 
-- **Chat:** Alice and Bob exchange encrypted messages. Both run in the same browser page; nothing is sent over a real network.
-- **Animated handshake:** public keys and ciphertexts travel along the wire, drawn to scale. One stripe is 32 bytes, so an X25519 public key is 1 stripe and an ML-KEM-768 one is 37.
-- **Bytes on the wire:** the cost of post-quantum. ML-KEM-768 needs 2272 bytes per handshake (1184 public key + 1088 ciphertext), X25519 needs 64.
+- **Step 1, KEM:** an animated key exchange, told with padlocks (public keys), boxes (ciphertexts) and keys, with the technical names in small print. You can pause or skip it. It is an analogy: in X25519 the secret key comes out of the Diffie–Hellman computation, it is not chosen and then locked.
+- **Step 2, DEM:** Alice and Bob chat under the shared key, and a column between them shows what Eve gets. Both run in the same browser page; nothing is sent over a real network.
 - **Inspector:** a small Wireshark for the session ([details below](#the-inspector)).
-- **Combiner switch:** three ways to combine the two keys.
+- **Why two keys?** The "i" next to the scheme names opens a short illustrated answer, with the cost of each scheme: 2272 bytes per handshake for ML-KEM-768 (1184 public key + 1088 ciphertext), 64 for X25519. The combiner does not change it. Click either drawing for a short animated explanation of the scheme. These are simplified drawings with fixed examples, not implementations.
+- **Combiner:** three ways to combine the two keys.
 
 | Combiner | Formula | Robust? |
 |---|---|---|
 | XOR | `K₁ ⊕ K₂` | ✗ linear: with a decapsulation oracle, the broken half can be stripped off |
-| Key hash | `H(K₁ ‖ K₂)` | ✗ the ciphertexts are not bound: a tampered ciphertext can map to the same key |
+| Keys-only hash | `H(K₁ ‖ K₂)` | ✗ the ciphertexts are not bound: a tampered ciphertext can map to the same key |
 | Ciphertext-binding | `H(label ‖ K₁ ‖ K₂ ‖ ct₁ ‖ ct₂)` | ✓ IND-CCA secure if either KEM is (Giacon–Heuer–Poettering 2018; Bindel et al. 2019) |
 
-- **Attack demos** (the interface is ready, the attacks come in Phase 5): run an attack against the current session. The page compares Eve's guess with the real key. A failed attack means only that *this* attack did not work, not that the combiner is secure.
+- **Attacks** (the interface is ready, the attacks come in Phase 5): each attack runs side by side against a weak combiner and the safe one, on keys made for the occasion. The page compares Eve's guess with the real key, byte by byte, and the combiner is drawn as a machine that breaks or holds. A failed attack means only that *this* attack did not work, not that the combiner is secure.
 
 ## The Inspector
 
@@ -41,7 +43,6 @@ It follows Wireshark's layout, and all its parts are drawn from the same list of
 
 - **Packet list**, coloured by protocol. The arrow keys move the selection.
 - **Details tree** and **hex dump**, linked both ways: select a field to highlight its bytes, or click a byte to find its field. X25519 bytes are amber, ML-KEM bytes are violet.
-- **Follow stream:** each message as Eve sees it (ciphertext) next to what Alice and Bob see (plaintext).
 - **Export JSON:** downloads all the captured packets, without the chat plaintext.
 
 The **display filter** has a small language, combined with `&&`, `||`, `!` and brackets:
@@ -100,7 +101,7 @@ No build step and nothing to install. The libraries and fonts are loaded from CD
 
 - Keys and ciphertexts are random bytes of the correct sizes.
 - "Decryption" returns the original text from a table.
-- Attack results are simulated and simply alternate. They say nothing about the combiners.
+- Attack results are scripted to match the theory and marked "Simulated". They prove nothing about the combiners.
 
 The code is in `mock.js`, which is loaded only with `?mock=1`. Without it, a function that is not written yet shows a hint such as "Phase 1a: implement pqKeygen in crypto.js".
 
@@ -110,13 +111,16 @@ The code is in `mock.js`, which is loaded only with `?mock=1`. Without it, a fun
 |---|---|
 | `index.html` | Page structure |
 | `style.css` | Styling; the colour language is defined at the top |
+| `doodles.svg` | The drawings behind the chat |
 | `crypto.js` | The cryptography: KEMs, combiners, DEM |
 | `attacks.js` | The attack demos and the decapsulation oracle (Phase 5) |
-| `app.js` | Wiring: handshake, chat, tabs, attack cards |
+| `app.js` | The story of the handshake, chat, tabs, attacks |
 | `ui/inspector.js` | Packet model, packet list, details tree, hex dump, export |
 | `ui/filter.js` | The display filter language |
-| `ui/stream.js` | Follow stream |
-| `ui/handshake-anim.js` | Step indicator and flying packets |
+| `ui/stream.js` | The "What Eve sees" column |
+| `ui/handshake-anim.js` | The animated key exchange: objects, movements, pause and skip |
+| `ui/attack-lab.js` | The picture of an attack: two combiners side by side |
+| `ui/scheme-tour.js` | The animated explanations of X25519 and ML-KEM |
 | `ui/check-crypto.js` | Clear errors when `crypto.js` returns the wrong kind of value |
 | `mock.js` | Mock mode: random bytes, no cryptography |
 

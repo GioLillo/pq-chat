@@ -1,81 +1,173 @@
-// ui/handshake-anim.js: everything that moves in the network panel during a handshake.
-// It knows nothing about cryptography: app.js tells it which step is running and
-// which packets (label + size) to fly along the wire.
+// ui/handshake-anim.js: the animated story of the key exchange.
+// It knows nothing about cryptography. app.js calls one function per scene, in order:
+//
+//   Bob makes two open padlocks (public keys), and keeps their private keys
+//   the padlocks fly to Alice
+//   Alice makes two secret keys (K₁, K₂) and locks a copy of each in a box (ciphertext)
+//   the boxes fly to Bob, who opens them with his private keys
+//   both mix their two keys into one
+//
+// Amber objects belong to X25519, violet ones to ML-KEM. An object moves because its
+// position changes and style.css has a transition on it.
 
-const FLIGHT_MS = 800;   // time for a packet to cross the wire
-const STAGGER_MS = 150;  // delay between two packets sent together
-
-// Packets are drawn to scale: one 4-pixel stripe for every 32 bytes.
-// So an X25519 value is 1 stripe and an ML-KEM-768 public key is 37.
-const BYTES_PER_STRIPE = 32;
-const STRIPE_PX = 4;
+const stage = document.getElementById('stage');
+const scene = document.getElementById('scene');
+const steps = [...document.querySelectorAll('#steps li')];
 
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+// ---------- Playback: pause and skip ----------
 
-// ---------- Step indicator ----------
+let paused = false;
+let skipping = false;
 
-const steps = [...document.querySelectorAll('#steps li')];
-
-// Marks one step as active and all the previous ones as done.
-export function startStep(name) {
-  const current = steps.findIndex(li => li.dataset.step === name);
-  steps.forEach((li, i) => setStep(li, i < current ? 'done' : i === current ? 'active' : ''));
+// Like sleep, but it stops while paused and ends at once when skipping.
+export async function wait(ms) {
+  let left = ms;
+  let last = performance.now();
+  while (left > 0 && !skipping) {
+    await sleep(40);
+    const now = performance.now();
+    if (!paused) left -= now - last;
+    last = now;
+  }
 }
 
-export function finishSteps() { steps.forEach(li => setStep(li, 'done')); }
-
-// The handshake failed: mark the step that was running.
-export function stopSteps() {
-  const active = steps.find(li => li.dataset.state === 'active');
-  if (active) setStep(active, 'stopped');
+export function setPaused(on) {
+  paused = on;
+  for (const a of scene.getAnimations({ subtree: true })) on ? a.pause() : a.play();
 }
 
-function setStep(li, state) {
-  li.dataset.state = state;
-  if (state === 'active') li.setAttribute('aria-current', 'step'); else li.removeAttribute('aria-current');
-  li.querySelector('.sr-only').textContent = { done: ' (done)', stopped: ' (stopped here)' }[state] ?? '';
+export function skip() {
+  setPaused(false);
+  skipping = true;
+  scene.classList.add('skip'); // no transitions: every object jumps to its place
 }
 
-// ---------- Packets on the wire ----------
+// ---------- Objects ----------
 
-// Flies packets from one side to the other; the promise resolves when all have arrived.
-//   from:    'alice' (left) or 'bob' (right)
-//   packets: [{ label, bytes, kind: 'classic' | 'pq' }]
-export async function flyPackets(from, packets) {
-  const wire = document.getElementById('wire');
+const NAME = { classic: 'X25519', pq: 'ML-KEM' };
+const ROW = { classic: 26, pq: 72 };       // height of each KEM's row, in % of the scene
+const PRIVATE_ROW = { classic: 9, pq: 93 };  // keys kept by a person: above and below them
+const HOME = { alice: 10, bob: 90 };       // where the people are, from the left
+const DESK = { alice: 25, bob: 75 };       // where they put the objects they work on
 
-  const envelopes = packets.map((packet, i) => {
-    const el = document.createElement('div');
-    el.className = `packet ${packet.kind}`; // style.css: classic above the wire, pq below
-    el.setAttribute('aria-hidden', 'true');
-    const body = document.createElement('span');
-    body.className = 'packet-body';
-    body.style.width = `${Math.ceil(packet.bytes / BYTES_PER_STRIPE) * STRIPE_PX}px`;
-    const label = document.createElement('span');
-    label.className = 'packet-label';
-    label.textContent = `${packet.label} · ${packet.bytes} B`;
-    el.append(body, label);
-    wire.append(el);
+let tokens = {}; // name -> element
 
-    const end = Math.max(0, wire.clientWidth - el.offsetWidth);
-    const x = from === 'alice' ? [0, end] : [end, 0];
-    if (reducedMotion()) {
-      el.style.transform = `translateX(${end / 2}px)`; // no movement: just show it halfway
-    } else {
-      el.animate([
-        { transform: `translateX(${x[0]}px)`, opacity: 0 },
-        { opacity: 1, offset: .12 },
-        { opacity: 1, offset: .88 },
-        { transform: `translateX(${x[1]}px)`, opacity: 0 },
-      ], { duration: FLIGHT_MS, delay: i * STAGGER_MS, easing: 'ease-in-out', fill: 'both' });
-    }
-    return el;
+function add(name, icon, look, { left, top, scale = 1 }, label = '') {
+  const el = document.createElement('div');
+  el.className = `token ${look}`;
+  el.innerHTML = `<svg><use href="#i-${icon}"/></svg>`;
+  el.append(label);
+  Object.assign(el.style, { left: `${left}%`, top: `${top}%`, opacity: 0, scale: .3 });
+  scene.append(el);
+  el.offsetWidth; // makes the browser apply this first position, so that it can animate from it
+  Object.assign(el.style, { opacity: 1, scale });
+  tokens[name] = el;
+}
+
+function move(name, { left, top, scale }) {
+  const el = tokens[name];
+  if (left !== undefined) el.style.left = `${left}%`;
+  if (top !== undefined) el.style.top = `${top}%`;
+  if (scale !== undefined) el.style.scale = scale;
+}
+
+function vanish(name) {
+  Object.assign(tokens[name].style, { opacity: 0, scale: .3 });
+}
+
+const both = fn => ['classic', 'pq'].forEach(fn);
+
+// ---------- Scenes ----------
+
+export function startStory() {
+  paused = false;
+  skipping = false;
+  clearScene();
+  stage.classList.remove('compact');
+}
+
+export function clearScene() {
+  scene.querySelectorAll('.token').forEach(el => el.remove());
+  tokens = {};
+  scene.classList.remove('skip');
+  showStep(0);
+}
+
+// The story is over: a smaller scene leaves room for the chat.
+export function endStory() {
+  stage.classList.add('compact');
+  scene.classList.remove('skip');
+}
+
+export function showStep(n) {
+  steps.forEach((li, i) => li.classList.toggle('on', i < n));
+}
+
+export async function makePadlocks() {
+  both(k => {
+    add(`padlock-${k}`, 'padlock', k, { left: DESK.bob, top: ROW[k] }, NAME[k]);
+    add(`private-${k}`, 'key', k, { left: HOME.bob, top: PRIVATE_ROW[k], scale: .7 });
   });
+}
 
-  // A timer instead of the animations' own "finished" promise: browsers pause animations
-  // in background tabs, and the handshake must not get stuck there.
-  await sleep(FLIGHT_MS + (packets.length - 1) * STAGGER_MS);
-  envelopes.forEach(el => el.remove());
+export async function sendPadlocks() {
+  both(k => move(`padlock-${k}`, { left: DESK.alice + 9 }));
+  await wait(1900);
+}
+
+export async function lockKeys() {
+  both(k => add(`alice-${k}`, 'key', k, { left: DESK.alice - 4, top: ROW[k] }));
+  await wait(1500);
+  both(k => {
+    // A copy of the key goes to the padlock, and together they become a locked box
+    add(`copy-${k}`, 'key', k, { left: DESK.alice - 4, top: ROW[k] });
+    move(`copy-${k}`, { left: DESK.alice + 9, scale: .5 });
+  });
+  await wait(1500);
+  both(k => {
+    vanish(`copy-${k}`);
+    vanish(`padlock-${k}`);
+    add(`box-${k}`, 'box', k, { left: DESK.alice + 9, top: ROW[k] }, NAME[k]);
+    move(`alice-${k}`, { left: HOME.alice, top: PRIVATE_ROW[k], scale: .7 }); // she keeps hers
+  });
+}
+
+export async function sendBoxes() {
+  both(k => move(`box-${k}`, { left: DESK.bob - 9 }));
+  await wait(1900);
+}
+
+export async function openBoxes() {
+  both(k => move(`private-${k}`, { left: DESK.bob - 9, top: ROW[k] }));
+  await wait(1900);
+  both(k => {
+    vanish(`private-${k}`);
+    vanish(`box-${k}`);
+    add(`bob-${k}`, 'key', k, { left: DESK.bob, top: ROW[k] });
+  });
+}
+
+export async function mixKeys() {
+  both(k => {
+    move(`alice-${k}`, { left: DESK.alice, top: 50, scale: 1 });
+    move(`bob-${k}`, { left: DESK.bob, top: 50 });
+  });
+  await wait(1700);
+  both(k => { vanish(`alice-${k}`); vanish(`bob-${k}`); });
+  add('mixed-alice', 'mixed-key', 'mixed', { left: DESK.alice, top: 50 });
+  add('mixed-bob', 'mixed-key', 'mixed', { left: DESK.bob, top: 50 });
+}
+
+// A chat message crosses the wire in its own locked box.
+export async function flyMessage(from) {
+  const to = from === 'alice' ? 'bob' : 'alice';
+  const name = `message-${performance.now()}`;
+  add(name, 'box', 'message', { left: DESK[from] + (from === 'alice' ? 6 : -6), top: 50 });
+  move(name, { left: DESK[to] + (to === 'alice' ? 6 : -6) });
+  const el = tokens[name];
+  await sleep(900);
+  el.remove();
+  delete tokens[name];
 }

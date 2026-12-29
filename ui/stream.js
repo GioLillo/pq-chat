@@ -1,34 +1,19 @@
-// ui/stream.js: "Follow stream". Lists only the messages of the session, with what an
-// eavesdropper sees next to what Alice and Bob see.
-//
-// The plaintext is handed over by app.js and lives only in this view. It is never part
-// of a captured packet, so it cannot end up in the Inspector or in the JSON export.
+// ui/stream.js: the "What Eve sees" column of the chat. Every message appears here as an
+// eavesdropper gets it: scrambled bytes. The plaintext is never passed to this file.
 
-const rows = document.getElementById('stream-rows');
-const empty = document.getElementById('stream-empty');
+const box = document.getElementById('eve-msgs');
+const SHOWN = 32; // bytes shown per message; the Inspector has them all
 
-export function clearStream() {
-  rows.replaceChildren();
-  empty.hidden = false;
-}
+export function clearStream() { box.replaceChildren(); }
 
-// packet: the captured packet; ciphertext: Uint8Array; plaintext: string
-export function addToStream(packet, ciphertext, plaintext) {
-  empty.hidden = true;
-  const cell = (text, className = '') => {
-    const td = document.createElement('td');
-    td.className = className;
-    td.textContent = text;
-    return td;
-  };
-  const tr = document.createElement('tr');
-  tr.append(
-    cell(packet.no),
-    cell(packet.src, `who ${packet.src.toLowerCase()}`),
-    cell(Array.from(ciphertext, b => b.toString(16).padStart(2, '0')).join(' '), 'stream-hex'),
-    cell(plaintext, 'stream-text'),
-  );
-  rows.append(tr);
-  const pane = document.getElementById('pane-stream');
-  pane.scrollTop = pane.scrollHeight;
+// packet: the captured packet; ciphertext: Uint8Array
+export function addToStream(packet, ciphertext) {
+  const line = document.createElement('div');
+  line.className = 'scrambled';
+  const title = document.createElement('b');
+  title.textContent = `${packet.src} → ${packet.dst}`;
+  const hex = Array.from(ciphertext.subarray(0, SHOWN), b => b.toString(16).padStart(2, '0')).join(' ');
+  line.append(title, hex + (ciphertext.length > SHOWN ? ' …' : ''));
+  box.append(line);
+  box.scrollTop = box.scrollHeight;
 }

@@ -231,7 +231,7 @@ function updateCount() {
   }
   $('packet-empty').hidden = shown > 0;
   $('packet-empty').textContent = packets.length
-    ? 'No packet matches this filter.' : 'No packets yet. Start a handshake to capture some.';
+    ? 'No packet matches this filter.' : 'No packets yet. Make a shared key to capture some.';
   $('btn-export').disabled = packets.length === 0;
 }
 
